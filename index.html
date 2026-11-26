@@ -1059,7 +1059,7 @@
             else bootstrap();
         })();
     </script>
-   <!-- PEN & ERASER SUB-TOOLBAR (DRAW MODE ONLY) -->
+<!-- PEN & ERASER SUB-TOOLBAR (DRAW MODE ONLY) -->
 <style>
   #wb-draw-subbar {
     position: fixed;
@@ -1128,7 +1128,11 @@
   let isPointerDownOnBoard = false;
   let liveStrokesArray = null;
   let activeEraserStroke = null;
+  let activeEraserPts = null;
   let patternA = false;
+  let boardScale = 1;
+
+  const origPush = Array.prototype.push;
 
   function setTool(eraser) {
     isEraser = eraser;
@@ -1160,22 +1164,41 @@
   function getXY(pt) {
     if (!pt || typeof pt !== 'object') return null;
     if (Array.isArray(pt) && typeof pt[0] === 'number' && typeof pt[1] === 'number') {
-      return { x: pt[0], y: pt[1] };
+      return { x: pt[0], y: pt[1], isArr: true };
     }
     if (typeof pt.x === 'number' && typeof pt.y === 'number') {
-      return { x: pt.x, y: pt.y };
+      return { x: pt.x, y: pt.y, isArr: false };
     }
+    return null;
+  }
+
+  function makePt(x, y, asArr) {
+    return asArr ? [x, y] : { x, y };
+  }
+
+  function getPointsKey(stroke) {
+    if (!stroke || typeof stroke !== 'object' || Array.isArray(stroke)) return null;
+    if (Array.isArray(stroke.points)) return 'points';
+    if (Array.isArray(stroke.pts)) return 'pts';
+    if (Array.isArray(stroke.path)) return 'path';
+    if (Array.isArray(stroke.coords)) return 'coords';
     return null;
   }
 
   function getPoints(stroke) {
     if (!stroke || typeof stroke !== 'object') return null;
     if (Array.isArray(stroke)) return stroke;
-    if (Array.isArray(stroke.points)) return stroke.points;
-    if (Array.isArray(stroke.pts)) return stroke.pts;
-    if (Array.isArray(stroke.path)) return stroke.path;
-    if (Array.isArray(stroke.coords)) return stroke.coords;
-    return null;
+    const key = getPointsKey(stroke);
+    return key ? stroke[key] : null;
+  }
+
+  function hideStrokeVisually(stroke) {
+    if (!stroke || typeof stroke !== 'object' || Array.isArray(stroke)) return;
+    if ('color' in stroke) stroke.color = 'rgba(0,0,0,0)';
+    if ('strokeStyle' in stroke) stroke.strokeStyle = 'rgba(0,0,0,0)';
+    if ('width' in stroke) stroke.width = 0;
+    if ('size' in stroke) stroke.size = 0;
+    if ('lineWidth' in stroke) stroke.lineWidth = 0;
   }
 
   function distToSegment(px, py, x1, y1, x2, y2) {
@@ -1188,94 +1211,231 @@
     return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
   }
 
-  function ccw(ax, ay, bx, by, cx, cy) {
-    return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
-  }
-
-  function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
-    return (
-      ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
-      ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy)
-    );
-  }
-
-  function strokeHitsEraser(stroke, eraserPts, radius) {
-    const rawPts = getPoints(stroke);
-    if (!rawPts || rawPts.length === 0 || !eraserPts || eraserPts.length === 0) return false;
-
-    const pts = rawPts.map(getXY).filter(Boolean);
-    const ePts = eraserPts.map(getXY).filter(Boolean);
-    if (pts.length === 0 || ePts.length === 0) return false;
-
+  function pointHitsEraser(px, py, ePts, radius) {
     for (let i = 0; i < ePts.length; i++) {
       const ep = ePts[i];
-      if (pts.length === 1) {
-        if (Math.hypot(ep.x - pts[0].x, ep.y - pts[0].y) <= radius) return true;
+      if (i === 0) {
+        if (Math.hypot(px - ep.x, py - ep.y) <= radius) return true;
       } else {
-        for (let j = 0; j < pts.length - 1; j++) {
-          const p1 = pts[j];
-          const p2 = pts[j + 1];
-          if (distToSegment(ep.x, ep.y, p1.x, p1.y, p2.x, p2.y) <= radius) {
-            return true;
-          }
-          if (i > 0) {
-            const epPrev = ePts[i - 1];
-            if (segmentsIntersect(epPrev.x, epPrev.y, ep.x, ep.y, p1.x, p1.y, p2.x, p2.y)) {
-              return true;
-            }
-          }
+        const epPrev = ePts[i - 1];
+        if (distToSegment(px, py, epPrev.x, epPrev.y, ep.x, ep.y) <= radius) {
+          return true;
         }
       }
     }
     return false;
   }
 
+  function eraseFromStroke(stroke, ePts, radius, eBox) {
+    const rawPts = getPoints(stroke);
+    if (!rawPts || rawPts.length === 0) return [];
+
+    const pts = [];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < rawPts.length; i++) {
+      const p = getXY(rawPts[i]);
+      if (!p) continue;
+      origPush.call(pts, p);
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    if (pts.length === 0) return [];
+
+    // Fast bounding-box skip if stroke is nowhere near the eraser
+    if (
+      maxX + radius < eBox.minX ||
+      minX - radius > eBox.maxX ||
+      maxY + radius < eBox.minY ||
+      minY - radius > eBox.maxY
+    ) {
+      return [stroke];
+    }
+
+    const asArr = pts[0].isArr;
+
+    // Subdivide segments near the eraser so long lines split cleanly in the middle
+    const densePts = [pts[0]];
+    const stepSize = Math.max(3, radius * 0.35);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const segMinX = Math.min(a.x, b.x) - radius;
+      const segMaxX = Math.max(a.x, b.x) + radius;
+      const segMinY = Math.min(a.y, b.y) - radius;
+      const segMaxY = Math.max(a.y, b.y) + radius;
+
+      const nearEraser = !(
+        segMaxX < eBox.minX ||
+        segMinX > eBox.maxX ||
+        segMaxY < eBox.minY ||
+        segMinY > eBox.maxY
+      );
+
+      if (nearEraser) {
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.ceil(dist / stepSize);
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          origPush.call(densePts, {
+            x: a.x + (b.x - a.x) * t,
+            y: a.y + (b.y - a.y) * t,
+            isArr: asArr
+          });
+        }
+      }
+      origPush.call(densePts, b);
+    }
+
+    // Split into surviving sub-strokes wherever points fall inside the eraser
+    const chunks = [];
+    let currentChunk = [];
+    let anyErased = false;
+
+    for (let i = 0; i < densePts.length; i++) {
+      const p = densePts[i];
+      if (pointHitsEraser(p.x, p.y, ePts, radius)) {
+        anyErased = true;
+        if (currentChunk.length >= 2 || (pts.length === 1 && currentChunk.length === 1)) {
+          origPush.call(chunks, currentChunk);
+        }
+        currentChunk = [];
+      } else {
+        origPush.call(currentChunk, makePt(p.x, p.y, asArr));
+      }
+    }
+    if (currentChunk.length >= 2 || (pts.length === 1 && currentChunk.length === 1)) {
+      origPush.call(chunks, currentChunk);
+    }
+
+    if (!anyErased) return [stroke];
+    if (chunks.length === 0) return [];
+
+    if (Array.isArray(stroke)) {
+      return chunks;
+    }
+
+    const ptsKey = getPointsKey(stroke);
+    const resultStrokes = [];
+    for (let i = 0; i < chunks.length; i++) {
+      const clone = Object.assign({}, stroke);
+      clone[ptsKey] = chunks[i];
+      origPush.call(resultStrokes, clone);
+    }
+    return resultStrokes;
+  }
+
   function cleanStrokesArray(removeEraserSelf) {
-    if (!liveStrokesArray || !activeEraserStroke) return;
-    const eraserPts = getPoints(activeEraserStroke);
-    if (eraserPts && eraserPts.length > 0) {
-      for (let i = liveStrokesArray.length - 1; i >= 0; i--) {
-        const s = liveStrokesArray[i];
-        if (s === activeEraserStroke) continue;
-        if (strokeHitsEraser(s, eraserPts, 24)) {
-          liveStrokesArray.splice(i, 1);
+    if (!liveStrokesArray) return;
+
+    const rawEraserPts = activeEraserPts || getPoints(activeEraserStroke);
+    const ePts = [];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+    if (rawEraserPts) {
+      for (let i = 0; i < rawEraserPts.length; i++) {
+        const p = getXY(rawEraserPts[i]);
+        if (!p) continue;
+        origPush.call(ePts, p);
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+
+    const radius = 16 / (boardScale || 1);
+    const eBox = { minX, minY, maxX, maxY };
+    const nextStrokes = [];
+
+    for (let i = 0; i < liveStrokesArray.length; i++) {
+      const s = liveStrokesArray[i];
+      if (s === activeEraserStroke) {
+        if (!removeEraserSelf) {
+          origPush.call(nextStrokes, s);
+        }
+        continue;
+      }
+      if (ePts.length > 0) {
+        const pieces = eraseFromStroke(s, ePts, radius, eBox);
+        for (let k = 0; k < pieces.length; k++) {
+          origPush.call(nextStrokes, pieces[k]);
+        }
+      } else {
+        origPush.call(nextStrokes, s);
+      }
+    }
+
+    liveStrokesArray.splice(0, liveStrokesArray.length, ...nextStrokes);
+  }
+
+  // Prevent the active eraser path from drawing any ink trail on the canvas
+  const origMoveTo = CanvasRenderingContext2D.prototype.moveTo;
+  CanvasRenderingContext2D.prototype.moveTo = function (x, y) {
+    this._wbLastMoveX = x;
+    this._wbLastMoveY = y;
+    return origMoveTo.call(this, x, y);
+  };
+
+  const origStroke = CanvasRenderingContext2D.prototype.stroke;
+  CanvasRenderingContext2D.prototype.stroke = function (...args) {
+    const canvas = this.canvas;
+    const isModalCanvas = canvas && canvas.closest('#detail-modal, [role="dialog"], .modal');
+
+    if (!isModalCanvas && this.getTransform) {
+      const t = this.getTransform();
+      const s = Math.hypot(t.a, t.b);
+      if (s > 0.01) boardScale = s;
+    }
+
+    if (isEraser && isPointerDownOnBoard && !isModalCanvas) {
+      if (this.strokeStyle === 'rgba(0, 0, 0, 0)' || this.strokeStyle === 'transparent') {
+        return;
+      }
+      if (activeEraserPts && activeEraserPts.length > 0) {
+        const p0 = getXY(activeEraserPts[0]);
+        if (
+          p0 &&
+          typeof this._wbLastMoveX === 'number' &&
+          Math.hypot(this._wbLastMoveX - p0.x, this._wbLastMoveY - p0.y) < 0.5
+        ) {
+          return;
         }
       }
     }
-    if (removeEraserSelf) {
-      const idx = liveStrokesArray.indexOf(activeEraserStroke);
-      if (idx !== -1) {
-        liveStrokesArray.splice(idx, 1);
-      }
-    }
-  }
 
-  const origPush = Array.prototype.push;
+    return origStroke.apply(this, args);
+  };
+
+  // Capture whiteboard strokes array & erase cleanly without leaving trails
   Array.prototype.push = function (...items) {
     const res = origPush.apply(this, items);
     if (!isEraser || !isPointerDownOnBoard || isModalOpen()) {
       return res;
     }
 
-    for (const item of items) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
       const pts = getPoints(item);
+
       if (pts && item !== activeEraserStroke) {
         const isStrokeObj = !Array.isArray(item);
         const isStrokeArr = Array.isArray(item) && pts.length > 0 && getXY(pts[0]) !== null;
         if (isStrokeObj || isStrokeArr) {
           liveStrokesArray = this;
           activeEraserStroke = item;
-          if (isStrokeObj && typeof item.color === 'string') {
-            item.color = 'rgba(244, 63, 94, 0.3)';
-          }
+          activeEraserPts = pts;
+          hideStrokeVisually(item);
           cleanStrokesArray(!patternA);
         }
-      } else if (
-        getXY(item) !== null &&
-        activeEraserStroke &&
-        getPoints(activeEraserStroke) === this
-      ) {
-        cleanStrokesArray(false);
+      } else if (getXY(item) !== null) {
+        if (!activeEraserPts) {
+          activeEraserPts = this;
+        }
+        if (activeEraserPts === this) {
+          cleanStrokesArray(false);
+        }
       }
     }
     return res;
@@ -1287,6 +1447,7 @@
     isPointerDownOnBoard = true;
     patternA = true;
     activeEraserStroke = null;
+    activeEraserPts = null;
   }
 
   function handleBoardUp() {
@@ -1296,6 +1457,7 @@
     setTimeout(() => {
       isPointerDownOnBoard = false;
       activeEraserStroke = null;
+      activeEraserPts = null;
     }, 0);
   }
 
@@ -1369,7 +1531,6 @@
   syncSubbarVisibility();
 })();
 </script>
-
 
     <!-- IPHONE HOME SCREEN SAFE-AREA FIX FOR NOTE BACK BUTTON -->
 <style>
