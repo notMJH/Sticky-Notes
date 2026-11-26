@@ -1059,5 +1059,170 @@
             else bootstrap();
         })();
     </script>
+    <!-- PEN & ERASER SUB-TOOLBAR (DRAW MODE ONLY) -->
+<style>
+  #wb-draw-subbar {
+    position: fixed;
+    bottom: 84px;
+    left: 50%;
+    transform: translateX(-50%) translateY(12px);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    border-radius: 9999px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+    z-index: 9999;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+  #wb-draw-subbar.visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+  }
+  .wb-subtool-btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border: none;
+    border-radius: 9999px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    background: transparent;
+    color: #475569;
+    transition: all 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .wb-subtool-btn.active {
+    background: #0f172a;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
+  }
+</style>
+
+<div id="wb-draw-subbar" role="toolbar" aria-label="Drawing Tools">
+  <button type="button" id="wb-tool-pen" class="wb-subtool-btn active">
+    <span>✏️</span> Pen
+  </button>
+  <button type="button" id="wb-tool-eraser" class="wb-subtool-btn">
+    <span>🧽</span> Eraser
+  </button>
+</div>
+
+<script>
+(() => {
+  const subbar = document.getElementById('wb-draw-subbar');
+  const penBtn = document.getElementById('wb-tool-pen');
+  const eraserBtn = document.getElementById('wb-tool-eraser');
+  let isEraser = false;
+
+  function setTool(eraser) {
+    isEraser = eraser;
+    penBtn.classList.toggle('active', !eraser);
+    eraserBtn.classList.toggle('active', eraser);
+  }
+
+  [penBtn, eraserBtn].forEach((btn, idx) => {
+    btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setTool(idx === 1);
+    });
+  });
+
+  // Switch whiteboard strokes to transparent erasing when Eraser is selected
+  const origStroke = CanvasRenderingContext2D.prototype.stroke;
+  CanvasRenderingContext2D.prototype.stroke = function (...args) {
+    const canvas = this.canvas;
+    const isModalCanvas = canvas && canvas.closest('#detail-modal, [role="dialog"], .modal');
+    if (isEraser && !isModalCanvas) {
+      const prevOp = this.globalCompositeOperation;
+      const prevWidth = this.lineWidth;
+      this.globalCompositeOperation = 'destination-out';
+      this.lineWidth = Math.max(prevWidth, 26);
+      origStroke.apply(this, args);
+      this.globalCompositeOperation = prevOp;
+      this.lineWidth = prevWidth;
+      return;
+    }
+    return origStroke.apply(this, args);
+  };
+
+  function isDrawModeActive() {
+    if (
+      document.body.classList.contains('draw-mode') ||
+      document.body.dataset.mode === 'draw'
+    ) {
+      return true;
+    }
+
+    const buttons = Array.from(document.querySelectorAll('button'));
+    for (const btn of buttons) {
+      if (subbar.contains(btn)) continue;
+      const rect = btn.getBoundingClientRect();
+      if (rect.bottom < window.innerHeight - 160 || rect.width === 0) continue;
+
+      const text = (btn.textContent || '').trim().toLowerCase();
+      if (!text.includes('draw')) continue;
+
+      const parent = btn.parentElement;
+      const siblingBtns = parent
+        ? Array.from(parent.querySelectorAll('button')).filter(b => !subbar.contains(b))
+        : [btn];
+
+      // Single toggle button (e.g. "Draw Mode")
+      if (siblingBtns.length === 1) {
+        return !text.includes('switch to');
+      }
+
+      // Two-button toggle ([Move] [Draw])
+      const bg = window.getComputedStyle(btn).backgroundColor;
+      const parentBg = parent ? window.getComputedStyle(parent).backgroundColor : '';
+      const hasActiveClass =
+        btn.classList.contains('active') ||
+        btn.getAttribute('aria-pressed') === 'true' ||
+        btn.getAttribute('aria-selected') === 'true';
+      const hasDistinctBg =
+        bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent' && bg !== parentBg;
+
+      if (hasActiveClass || hasDistinctBg) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function syncSubbarVisibility() {
+    const active = isDrawModeActive();
+    subbar.classList.toggle('visible', active);
+    if (!active && isEraser) {
+      setTool(false);
+    }
+  }
+
+  document.addEventListener('click', () => setTimeout(syncSubbarVisibility, 30), true);
+  document.addEventListener('pointerup', () => setTimeout(syncSubbarVisibility, 30), true);
+
+  const observer = new MutationObserver(() => syncSubbarVisibility());
+  observer.observe(document.body, {
+    attributes: true,
+    subtree: true,
+    childList: true,
+    characterData: true
+  });
+
+  syncSubbarVisibility();
+})();
+</script>
 </body>
 </html>
