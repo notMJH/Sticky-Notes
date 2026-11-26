@@ -1059,7 +1059,7 @@
             else bootstrap();
         })();
     </script>
-    <!-- PEN & ERASER SUB-TOOLBAR (DRAW MODE ONLY) -->
+   <!-- PEN & ERASER SUB-TOOLBAR (DRAW MODE ONLY) -->
 <style>
   #wb-draw-subbar {
     position: fixed;
@@ -1148,11 +1148,24 @@
   function isModalOpen() {
     const modal = document.getElementById('detail-modal');
     if (!modal) return false;
+    const style = window.getComputedStyle(modal);
     return (
       !modal.classList.contains('hidden') &&
-      modal.style.visibility !== 'hidden' &&
-      modal.style.opacity !== '0'
+      style.display !== 'none' &&
+      style.visibility !== 'hidden' &&
+      parseFloat(style.opacity || '1') > 0.05
     );
+  }
+
+  function getXY(pt) {
+    if (!pt || typeof pt !== 'object') return null;
+    if (Array.isArray(pt) && typeof pt[0] === 'number' && typeof pt[1] === 'number') {
+      return { x: pt[0], y: pt[1] };
+    }
+    if (typeof pt.x === 'number' && typeof pt.y === 'number') {
+      return { x: pt.x, y: pt.y };
+    }
+    return null;
   }
 
   function getPoints(stroke) {
@@ -1161,6 +1174,7 @@
     if (Array.isArray(stroke.points)) return stroke.points;
     if (Array.isArray(stroke.pts)) return stroke.pts;
     if (Array.isArray(stroke.path)) return stroke.path;
+    if (Array.isArray(stroke.coords)) return stroke.coords;
     return null;
   }
 
@@ -1186,13 +1200,15 @@
   }
 
   function strokeHitsEraser(stroke, eraserPts, radius) {
-    const pts = getPoints(stroke);
-    if (!pts || pts.length === 0 || !eraserPts || eraserPts.length === 0) return false;
+    const rawPts = getPoints(stroke);
+    if (!rawPts || rawPts.length === 0 || !eraserPts || eraserPts.length === 0) return false;
 
-    for (let i = 0; i < eraserPts.length; i++) {
-      const ep = eraserPts[i];
-      if (!ep || typeof ep.x !== 'number' || typeof ep.y !== 'number') continue;
+    const pts = rawPts.map(getXY).filter(Boolean);
+    const ePts = eraserPts.map(getXY).filter(Boolean);
+    if (pts.length === 0 || ePts.length === 0) return false;
 
+    for (let i = 0; i < ePts.length; i++) {
+      const ep = ePts[i];
       if (pts.length === 1) {
         if (Math.hypot(ep.x - pts[0].x, ep.y - pts[0].y) <= radius) return true;
       } else {
@@ -1203,7 +1219,7 @@
             return true;
           }
           if (i > 0) {
-            const epPrev = eraserPts[i - 1];
+            const epPrev = ePts[i - 1];
             if (segmentsIntersect(epPrev.x, epPrev.y, ep.x, ep.y, p1.x, p1.y, p2.x, p2.y)) {
               return true;
             }
@@ -1221,7 +1237,7 @@
       for (let i = liveStrokesArray.length - 1; i >= 0; i--) {
         const s = liveStrokesArray[i];
         if (s === activeEraserStroke) continue;
-        if (strokeHitsEraser(s, eraserPts, 22)) {
+        if (strokeHitsEraser(s, eraserPts, 24)) {
           liveStrokesArray.splice(i, 1);
         }
       }
@@ -1234,7 +1250,6 @@
     }
   }
 
-  // Intercept whiteboard strokes when Eraser is active and permanently remove touched lines
   const origPush = Array.prototype.push;
   Array.prototype.push = function (...items) {
     const res = origPush.apply(this, items);
@@ -1246,20 +1261,17 @@
       const pts = getPoints(item);
       if (pts && item !== activeEraserStroke) {
         const isStrokeObj = !Array.isArray(item);
-        const isStrokeArr = Array.isArray(item) && pts.length > 0 && typeof pts[0].x === 'number';
+        const isStrokeArr = Array.isArray(item) && pts.length > 0 && getXY(pts[0]) !== null;
         if (isStrokeObj || isStrokeArr) {
           liveStrokesArray = this;
           activeEraserStroke = item;
           if (isStrokeObj && typeof item.color === 'string') {
-            item.color = 'rgba(244, 63, 94, 0.25)';
+            item.color = 'rgba(244, 63, 94, 0.3)';
           }
           cleanStrokesArray(!patternA);
         }
       } else if (
-        item &&
-        typeof item === 'object' &&
-        typeof item.x === 'number' &&
-        typeof item.y === 'number' &&
+        getXY(item) !== null &&
         activeEraserStroke &&
         getPoints(activeEraserStroke) === this
       ) {
@@ -1357,6 +1369,7 @@
   syncSubbarVisibility();
 })();
 </script>
+
 
     <!-- IPHONE HOME SCREEN SAFE-AREA FIX FOR NOTE BACK BUTTON -->
 <style>
