@@ -1123,7 +1123,12 @@
   const subbar = document.getElementById('wb-draw-subbar');
   const penBtn = document.getElementById('wb-tool-pen');
   const eraserBtn = document.getElementById('wb-tool-eraser');
+
   let isEraser = false;
+  let isPointerDownOnBoard = false;
+  let liveStrokesArray = null;
+  let activeEraserStroke = null;
+  let patternA = false;
 
   function setTool(eraser) {
     isEraser = eraser;
@@ -1140,23 +1145,153 @@
     });
   });
 
-  // Switch whiteboard strokes to transparent erasing when Eraser is selected
-  const origStroke = CanvasRenderingContext2D.prototype.stroke;
-  CanvasRenderingContext2D.prototype.stroke = function (...args) {
-    const canvas = this.canvas;
-    const isModalCanvas = canvas && canvas.closest('#detail-modal, [role="dialog"], .modal');
-    if (isEraser && !isModalCanvas) {
-      const prevOp = this.globalCompositeOperation;
-      const prevWidth = this.lineWidth;
-      this.globalCompositeOperation = 'destination-out';
-      this.lineWidth = Math.max(prevWidth, 26);
-      origStroke.apply(this, args);
-      this.globalCompositeOperation = prevOp;
-      this.lineWidth = prevWidth;
-      return;
+  function isModalOpen() {
+    const modal = document.getElementById('detail-modal');
+    if (!modal) return false;
+    return (
+      !modal.classList.contains('hidden') &&
+      modal.style.visibility !== 'hidden' &&
+      modal.style.opacity !== '0'
+    );
+  }
+
+  function getPoints(stroke) {
+    if (!stroke || typeof stroke !== 'object') return null;
+    if (Array.isArray(stroke)) return stroke;
+    if (Array.isArray(stroke.points)) return stroke.points;
+    if (Array.isArray(stroke.pts)) return stroke.pts;
+    if (Array.isArray(stroke.path)) return stroke.path;
+    return null;
+  }
+
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function ccw(ax, ay, bx, by, cx, cy) {
+    return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+  }
+
+  function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+    return (
+      ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+      ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy)
+    );
+  }
+
+  function strokeHitsEraser(stroke, eraserPts, radius) {
+    const pts = getPoints(stroke);
+    if (!pts || pts.length === 0 || !eraserPts || eraserPts.length === 0) return false;
+
+    for (let i = 0; i < eraserPts.length; i++) {
+      const ep = eraserPts[i];
+      if (!ep || typeof ep.x !== 'number' || typeof ep.y !== 'number') continue;
+
+      if (pts.length === 1) {
+        if (Math.hypot(ep.x - pts[0].x, ep.y - pts[0].y) <= radius) return true;
+      } else {
+        for (let j = 0; j < pts.length - 1; j++) {
+          const p1 = pts[j];
+          const p2 = pts[j + 1];
+          if (distToSegment(ep.x, ep.y, p1.x, p1.y, p2.x, p2.y) <= radius) {
+            return true;
+          }
+          if (i > 0) {
+            const epPrev = eraserPts[i - 1];
+            if (segmentsIntersect(epPrev.x, epPrev.y, ep.x, ep.y, p1.x, p1.y, p2.x, p2.y)) {
+              return true;
+            }
+          }
+        }
+      }
     }
-    return origStroke.apply(this, args);
+    return false;
+  }
+
+  function cleanStrokesArray(removeEraserSelf) {
+    if (!liveStrokesArray || !activeEraserStroke) return;
+    const eraserPts = getPoints(activeEraserStroke);
+    if (eraserPts && eraserPts.length > 0) {
+      for (let i = liveStrokesArray.length - 1; i >= 0; i--) {
+        const s = liveStrokesArray[i];
+        if (s === activeEraserStroke) continue;
+        if (strokeHitsEraser(s, eraserPts, 22)) {
+          liveStrokesArray.splice(i, 1);
+        }
+      }
+    }
+    if (removeEraserSelf) {
+      const idx = liveStrokesArray.indexOf(activeEraserStroke);
+      if (idx !== -1) {
+        liveStrokesArray.splice(idx, 1);
+      }
+    }
+  }
+
+  // Intercept whiteboard strokes when Eraser is active and permanently remove touched lines
+  const origPush = Array.prototype.push;
+  Array.prototype.push = function (...items) {
+    const res = origPush.apply(this, items);
+    if (!isEraser || !isPointerDownOnBoard || isModalOpen()) {
+      return res;
+    }
+
+    for (const item of items) {
+      const pts = getPoints(item);
+      if (pts && item !== activeEraserStroke) {
+        const isStrokeObj = !Array.isArray(item);
+        const isStrokeArr = Array.isArray(item) && pts.length > 0 && typeof pts[0].x === 'number';
+        if (isStrokeObj || isStrokeArr) {
+          liveStrokesArray = this;
+          activeEraserStroke = item;
+          if (isStrokeObj && typeof item.color === 'string') {
+            item.color = 'rgba(244, 63, 94, 0.25)';
+          }
+          cleanStrokesArray(!patternA);
+        }
+      } else if (
+        item &&
+        typeof item === 'object' &&
+        typeof item.x === 'number' &&
+        typeof item.y === 'number' &&
+        activeEraserStroke &&
+        getPoints(activeEraserStroke) === this
+      ) {
+        cleanStrokesArray(false);
+      }
+    }
+    return res;
   };
+
+  function handleBoardDown(e) {
+    if (!isEraser || isModalOpen()) return;
+    if (e.target && e.target.closest && e.target.closest('#wb-draw-subbar, button')) return;
+    isPointerDownOnBoard = true;
+    patternA = true;
+    activeEraserStroke = null;
+  }
+
+  function handleBoardUp() {
+    if (!isPointerDownOnBoard) return;
+    patternA = false;
+    cleanStrokesArray(true);
+    setTimeout(() => {
+      isPointerDownOnBoard = false;
+      activeEraserStroke = null;
+    }, 0);
+  }
+
+  window.addEventListener('pointerdown', handleBoardDown, true);
+  window.addEventListener('touchstart', handleBoardDown, { capture: true, passive: true });
+  window.addEventListener('pointerup', handleBoardUp, true);
+  window.addEventListener('pointercancel', handleBoardUp, true);
+  window.addEventListener('touchend', handleBoardUp, { capture: true, passive: true });
 
   function isDrawModeActive() {
     if (
@@ -1180,12 +1315,10 @@
         ? Array.from(parent.querySelectorAll('button')).filter(b => !subbar.contains(b))
         : [btn];
 
-      // Single toggle button (e.g. "Draw Mode")
       if (siblingBtns.length === 1) {
         return !text.includes('switch to');
       }
 
-      // Two-button toggle ([Move] [Draw])
       const bg = window.getComputedStyle(btn).backgroundColor;
       const parentBg = parent ? window.getComputedStyle(parent).backgroundColor : '';
       const hasActiveClass =
@@ -1224,6 +1357,7 @@
   syncSubbarVisibility();
 })();
 </script>
+
     <!-- IPHONE HOME SCREEN SAFE-AREA FIX FOR NOTE BACK BUTTON -->
 <style>
   #detail-modal > header,
