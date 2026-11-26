@@ -1224,5 +1224,56 @@
   syncSubbarVisibility();
 })();
 </script>
+    <!-- IPHONE HOME SCREEN SAFE-AREA FIX FOR NOTE BACK BUTTON -->
+<style>
+  #detail-modal > header,
+  #detail-modal > div:first-child {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 14px) !important;
+  }
+</style>
+
+<script>
+(() => {
+  // Ensure viewport-fit=cover is enabled so iPhone safe-area insets work
+  let viewport = document.querySelector('meta[name="viewport"]');
+  if (viewport && !viewport.content.includes('viewport-fit=cover')) {
+    viewport.content += ', viewport-fit=cover';
+  }
+
+  function adjustNoteTopSpacing() {
+    const isStandalone =
+      window.navigator.standalone === true ||
+      window.matchMedia('(display-mode: standalone)').matches;
+
+    if (!isStandalone) return;
+
+    const modal = document.getElementById('detail-modal');
+    if (!modal) return;
+
+    // Find the Back button inside the open note
+    const backBtn = Array.from(modal.querySelectorAll('button')).find(btn =>
+      (btn.textContent || '').toLowerCase().includes('back')
+    );
+    const topBar = backBtn
+      ? backBtn.closest('header, nav, div')
+      : modal.firstElementChild;
+
+    if (topBar) {
+      topBar.style.paddingTop = 'max(calc(env(safe-area-inset-top, 0px) + 14px), 58px)';
+    }
+  }
+
+  const observer = new MutationObserver(() => adjustNoteTopSpacing());
+  observer.observe(document.body, {
+    attributes: true,
+    subtree: true,
+    childList: true
+  });
+
+  window.addEventListener('resize', adjustNoteTopSpacing);
+  adjustNoteTopSpacing();
+})();
+</script>
+
 </body>
 </html>
