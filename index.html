@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#f4f4f5">
+    <title>Tactile Whiteboard</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Kalam:wght@400;700&display=swap');
+
+        :root {
+            --board-bg: #f4f4f5;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+            background-color: var(--board-bg);
+        }
+
+        /* Blank Whiteboard Surface */
+        #board-viewport {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--board-bg);
+        }
+
+        /* Infinite Expandable World Container */
+        #world {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 0;
+            height: 0;
+            transform-origin: 0 0;
+            will-change: transform;
+        }
+
+        /* Tactile Sticky Note */
+        .sticky-note {
+            position: absolute;
+            width: 176px;
+            height: 176px;
+            padding: 14px 14px 22px 14px;
+            border-radius: 3px 3px 18px 3px;
+            box-shadow:
+                0 6px 14px -3px rgba(0, 0, 0, 0.16),
+                0 2px 5px -1px rgba(0, 0, 0, 0.1),
+                inset 0 1px 0 rgba(255, 255, 255, 0.65);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            cursor: grab;
+            transform-origin: center center;
+            will-change: transform, box-shadow;
+            transition: box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
+            font-family: 'Kalam', cursive;
+            touch-action: none;
+        }
+
+        /* Subtle Matte Paper Grain */
+        .sticky-note::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            background-image: radial-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 0);
+            background-size: 6px 6px;
+            pointer-events: none;
+        }
+
+        /* Curled Bottom-Right Corner */
+        .sticky-note::after {
+            content: "";
+            position: absolute;
+            bottom: 0;
+            right: 0;
+            width: 24px;
+            height: 24px;
+            background: linear-gradient(135deg, transparent 42%, rgba(0, 0, 0, 0.07) 52%, rgba(0, 0, 0, 0.16) 100%);
+            border-top-left-radius: 10px;
+            pointer-events: none;
+            transition: width 0.2s ease, height 0.2s ease;
+        }
+
+        .sticky-note.dragging {
+            cursor: grabbing;
+            box-shadow:
+                0 22px 34px -6px rgba(0, 0, 0, 0.26),
+                0 8px 16px -4px rgba(0, 0, 0, 0.14),
+                inset 0 1px 0 rgba(255, 255, 255, 0.8);
+            filter: brightness(1.03);
+            z-index: 999 !important;
+        }
+
+        .sticky-note.dragging::after {
+            width: 30px;
+            height: 30px;
+        }
+
+        /* Pastel Paper Colors */
+        .note-yellow { background: linear-gradient(145deg, #fef9c3 0%, #fef08a 60%, #fde047 100%); color: #422006; }
+        .note-pink   { background: linear-gradient(145deg, #fce7f3 0%, #fbcfe8 60%, #f9a8d4 100%); color: #500724; }
+        .note-blue   { background: linear-gradient(145deg, #e0f2fe 0%, #bae6fd 60%, #7dd3fc 100%); color: #082f49; }
+        .note-green  { background: linear-gradient(145deg, #dcfce7 0%, #bbf7d0 60%, #86efac 100%); color: #052e16; }
+
+        /* Fly-in Animation */
+        @keyframes noteFlyIn {
+            0% { opacity: 0; transform: translate(var(--from-x, 0px), var(--from-y, 260px)) scale(0.35) rotate(var(--from-rot, -16deg)); }
+            68% { opacity: 1; transform: translate(0px, 0px) scale(1.05) rotate(2deg); }
+            100% { opacity: 1; transform: translate(0px, 0px) scale(1) rotate(var(--rest-rot, 0deg)); }
+        }
+        .note-entering { animation: noteFlyIn 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+
+        /* Crumple & Toss Deletion Animation (Realistic) */
+        @keyframes noteCrumpleToss {
+            0% { transform: scale(1) rotate(0deg) skew(0deg, 0deg); border-radius: 3px 3px 18px 3px; box-shadow: 0 6px 14px -3px rgba(0,0,0,0.16); opacity: 1; }
+            25% { transform: scale(0.8) rotate(-8deg) skew(12deg, -6deg); border-radius: 12px 40px 10px 30px; box-shadow: inset 6px 6px 14px rgba(0,0,0,0.25), 0 8px 16px rgba(0,0,0,0.2); }
+            50% { transform: scale(0.55) rotate(25deg) skew(-15deg, 12deg); border-radius: 40px 15px 45px 20px; box-shadow: inset -8px -8px 20px rgba(0,0,0,0.35), 0 12px 20px rgba(0,0,0,0.25); filter: contrast(1.3) brightness(0.85); }
+            75% { transform: scale(0.35) rotate(60deg) skew(20deg, -20deg); border-radius: 35% 65% 40% 55%; box-shadow: inset 12px 12px 25px rgba(0,0,0,0.45), 0 15px 25px rgba(0,0,0,0.3); opacity: 1; }
+            100% { transform: translate(380px, -420px) scale(0.12) rotate(540deg) skew(25deg, 15deg); border-radius: 45% 55% 35% 60%; opacity: 0; }
+        }
+        .note-crumpling {
+            animation: noteCrumpleToss 0.65s cubic-bezier(0.55, 0.06, 0.68, 0.19) forwards !important;
+            pointer-events: none !important;
+        }
+
+        /* Fold-up & Zoom Detail Modal (STRICTLY HIDDEN BY DEFAULT) */
+        #detail-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 60;
+            display: flex;
+            flex-direction: column;
+            visibility: hidden; /* Critical UI Fix */
+            opacity: 0;
+            pointer-events: none;
+            transform: scale(0.88) perspective(900px) rotateX(8deg);
+            transition: visibility 0.32s, opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1), transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        #detail-modal.open {
+            visibility: visible;
+            opacity: 1;
+            pointer-events: auto;
+            transform: scale(1) perspective(900px) rotateX(0deg);
+        }
+
+        /* Allow text selection inside note inputs */
+        input, textarea { user-select: text; -webkit-user-select: text; }
+
+        /* Branching Map Node */
+        .map-card {
+            position: absolute;
+            width: 190px;
+            background: rgba(255, 255, 255, 0.94);
+            backdrop-filter: blur(6px);
+            border: 2px solid rgba(15, 23, 42, 0.12);
+            border-radius: 14px;
+            padding: 10px 12px;
+            box-shadow: 0 8px 20px -4px rgba(0, 0, 0, 0.12);
+            cursor: grab;
+            touch-action: none;
+        }
+        .map-card:active { cursor: grabbing; }
+        .map-card.selected { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25), 0 10px 22px -4px rgba(0, 0, 0, 0.15); }
+
+        /* Cursors */
+        body.draw-cursor #board-viewport { cursor: crosshair; }
+        body.pan-cursor #board-viewport { cursor: grabbing; }
+    </style>
+</head>
+<body>
+
+    <!-- MAIN WHITEBOARD VIEWPORT -->
+    <div id="board-viewport">
+        <!-- Fullscreen Ink Canvas (renders anchored world strokes crisply at any zoom) -->
+        <canvas id="board-ink-canvas" class="absolute inset-0 w-full h-full pointer-events-none z-10"></canvas>
+        <!-- Transformable World Layer for Sticky Notes -->
+        <div id="world" class="z-20"></div>
+    </div>
+
+    <!-- BOTTOM FLOATING MODE & DRAW TOOLBAR -->
+    <div class="fixed bottom-6 left-0 right-0 z-30 flex flex-col items-center gap-2 px-3 pointer-events-none">
+        <!-- New Draw Tools (Hidden by default) -->
+        <div id="board-draw-tools" class="hidden flex items-center gap-1 bg-white/95 backdrop-blur-md border border-zinc-200/90 shadow-lg rounded-full p-1 pointer-events-auto transition-all">
+            <button id="btn-board-pen" type="button" class="px-4 py-2 rounded-full text-xs font-semibold bg-zinc-900 text-white shadow transition">Pen</button>
+            <button id="btn-board-eraser" type="button" class="px-4 py-2 rounded-full text-xs font-semibold text-zinc-600 hover:text-zinc-900 transition">Eraser</button>
+        </div>
+
+        <div class="flex items-center gap-1 bg-white/95 backdrop-blur-md border border-zinc-200/90 shadow-xl rounded-full p-1.5 pointer-events-auto">
+            <button id="btn-mode-move" type="button" class="flex items-center gap-2 px-6 py-3 rounded-full text-sm font-semibold bg-zinc-900 text-white shadow transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11"/></svg>
+                <span>Move</span>
+            </button>
+            <button id="btn-mode-draw" type="button" class="flex items-center gap-2 px-6 py-3 rounded-full text-sm font-semibold text-zinc-600 hover:text-zinc-900 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+                <span>Draw</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- IN-DEPTH NOTE FULL-SCREEN MODAL -->
+    <div id="detail-modal" class="note-yellow">
+        <!-- Top Navigation & Template Switcher -->
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-6 py-3 border-b border-black/10 bg-white/35 backdrop-blur-md shadow-sm">
+            <button id="btn-back-board" type="button" class="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-black/10 hover:bg-black/15 active:scale-95 font-semibold text-sm transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+                <span>Back</span>
+            </button>
+
+            <!-- 4 Template Tabs -->
+            <div class="flex items-center bg-black/10 p-1.5 rounded-xl gap-1 overflow-x-auto max-w-full">
+                <button type="button" data-template="typing" class="tpl-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white shadow-sm text-zinc-900 transition">Typing</button>
+                <button type="button" data-template="drawing" class="tpl-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-zinc-700 hover:text-zinc-950 transition">Drawing</button>
+                <button type="button" data-template="media" class="tpl-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-zinc-700 hover:text-zinc-950 transition">Text + Pics</button>
+                <button type="button" data-template="map" class="tpl-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-zinc-700 hover:text-zinc-950 transition">Branch Map</button>
+            </div>
+
+            <!-- Sticky Note Paper Color Picker -->
+            <div class="flex items-center gap-2 bg-white/50 px-3 py-2 rounded-full">
+                <button type="button" data-notecolor="yellow" class="notecolor-swatch w-6 h-6 rounded-full bg-yellow-300 border border-black/20" title="Canary Yellow"></button>
+                <button type="button" data-notecolor="pink" class="notecolor-swatch w-6 h-6 rounded-full bg-pink-300 border border-black/20" title="Pastel Pink"></button>
+                <button type="button" data-notecolor="blue" class="notecolor-swatch w-6 h-6 rounded-full bg-sky-300 border border-black/20" title="Sky Blue"></button>
+                <button type="button" data-notecolor="green" class="notecolor-swatch w-6 h-6 rounded-full bg-green-300 border border-black/20" title="Mint Green"></button>
+            </div>
+        </div>
+
+        <!-- Template Containers -->
+        <div class="flex-1 relative overflow-hidden">
+            <!-- TEMPLATE 1: BLANK TYPING -->
+            <div id="view-typing" class="tpl-panel hidden w-full h-full overflow-y-auto p-5 sm:p-10">
+                <div class="max-w-3xl mx-auto h-full flex flex-col">
+                    <input id="note-title-input" type="text" placeholder="Note Title..." class="w-full bg-transparent text-3xl sm:text-4xl font-bold outline-none placeholder-black/30 font-['Kalam'] mb-4">
+                    <textarea id="note-body-input" placeholder="Write your thoughts here..." class="flex-1 w-full bg-transparent resize-none outline-none text-xl sm:text-2xl placeholder-black/30 font-['Kalam'] leading-relaxed"></textarea>
+                </div>
+            </div>
+
+            <!-- TEMPLATE 2: BLANK DRAWING -->
+            <div id="view-drawing" class="tpl-panel hidden w-full h-full relative bg-white/85">
+                <div class="absolute top-3 left-3 z-10 flex items-center gap-2 bg-white shadow-lg border border-zinc-200 rounded-2xl p-2">
+                    <button type="button" data-dpen="#18181b" class="dpen-btn w-7 h-7 rounded-full bg-zinc-900 ring-2 ring-offset-1 ring-zinc-900"></button>
+                    <button type="button" data-dpen="#ef4444" class="dpen-btn w-7 h-7 rounded-full bg-red-500"></button>
+                    <button type="button" data-dpen="#2563eb" class="dpen-btn w-7 h-7 rounded-full bg-blue-600"></button>
+                    <button type="button" data-dpen="#16a34a" class="dpen-btn w-7 h-7 rounded-full bg-green-600"></button>
+                    <select id="dpen-size" class="text-sm font-semibold bg-zinc-100 rounded-lg px-2 py-1.5 outline-none">
+                        <option value="3">Fine</option>
+                        <option value="7">Medium</option>
+                        <option value="14">Marker</option>
+                    </select>
+                    <button id="btn-dpen-eraser" type="button" class="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-sm font-semibold">Eraser</button>
+                    <button id="btn-dpen-clear" type="button" class="px-3 py-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 text-sm font-semibold">Clear</button>
+                </div>
+                <canvas id="note-sketch-canvas" class="w-full h-full block touch-none cursor-crosshair"></canvas>
+            </div>
+
+            <!-- TEMPLATE 3: TEXT + PICTURES -->
+            <div id="view-media" class="tpl-panel hidden w-full h-full overflow-y-auto p-5 sm:p-10">
+                <div class="max-w-3xl mx-auto pb-24">
+                    <input id="media-title-input" type="text" placeholder="Note Title..." class="w-full bg-transparent text-3xl sm:text-4xl font-bold outline-none placeholder-black/30 font-['Kalam'] mb-5">
+                    <div id="media-list" class="flex flex-col gap-5"></div>
+                </div>
+                <div class="fixed bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-zinc-900/95 text-white px-5 py-3 rounded-full shadow-2xl">
+                    <button id="btn-media-add-text" type="button" class="text-sm font-semibold px-4 py-1.5 rounded-full hover:bg-white/15 transition">+ Text Block</button>
+                    <div class="w-px h-5 bg-white/25"></div>
+                    <button id="btn-media-add-photo" type="button" class="text-sm font-semibold px-4 py-1.5 rounded-full bg-amber-300 text-zinc-950 hover:bg-amber-200 transition">+ Add Image</button>
+                    <input id="input-media-photo" type="file" accept="image/*" class="hidden">
+                </div>
+            </div>
+
+            <!-- TEMPLATE 4: BRANCHING / GROUP MAP -->
+            <div id="view-map" class="tpl-panel hidden w-full h-full relative overflow-hidden bg-white/55 touch-none">
+                <div class="absolute top-4 left-4 right-4 z-20 flex flex-wrap items-center justify-between gap-3 pointer-events-none">
+                    <div class="bg-white/95 backdrop-blur border border-zinc-200 shadow-md rounded-xl px-4 py-2 text-sm font-medium text-zinc-600 pointer-events-auto">
+                        Tap empty space to add group • Drag cards to arrange • Tap <strong>Link</strong> to connect
+                    </div>
+                    <div class="flex items-center gap-2 pointer-events-auto">
+                        <button id="btn-map-add" type="button" class="bg-zinc-900 text-white text-sm font-semibold px-4 py-2.5 rounded-xl shadow hover:bg-zinc-800">+ Add Group</button>
+                        <button id="btn-map-link" type="button" class="bg-white border border-zinc-300 text-zinc-800 text-sm font-semibold px-4 py-2.5 rounded-xl shadow hover:bg-zinc-50">Link Cards: Off</button>
+                    </div>
+                </div>
+                <svg id="map-svg" class="absolute inset-0 w-full h-full pointer-events-none z-0"></svg>
+                <div id="map-cards-layer" class="absolute inset-0 w-full h-full z-10"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            const STORAGE_KEY = 'sticky_board_v3';
+            const COLOR_CLASSES = { yellow: 'note-yellow', pink: 'note-pink', blue: 'note-blue', green: 'note-green' };
+
+            const state = {
+                viewport: { x: 0, y: 0, scale: 1 },
+                notes: [],
+                boardStrokes: [],
+                mode: 'move', // 'move' | 'draw'
+                penColor: '#18181b',
+                penErasing: false,
+                activeNoteId: null
+            };
+
+            // Cache DOM Elements safely
+            const el = {
+                viewport: document.getElementById('board-viewport'),
+                world: document.getElementById('world'),
+                inkCanvas: document.getElementById('board-ink-canvas'),
+                
+                boardDrawTools: document.getElementById('board-draw-tools'),
+                btnBoardPen: document.getElementById('btn-board-pen'),
+                btnBoardEraser: document.getElementById('btn-board-eraser'),
+
+                btnModeMove: document.getElementById('btn-mode-move'),
+                btnModeDraw: document.getElementById('btn-mode-draw'),
+
+                // Detail Modal
+                modal: document.getElementById('detail-modal'),
+                btnBackBoard: document.getElementById('btn-back-board'),
+                noteTitleInput: document.getElementById('note-title-input'),
+                noteBodyInput: document.getElementById('note-body-input'),
+
+                // Sketch Template
+                sketchCanvas: document.getElementById('note-sketch-canvas'),
+                dpenSize: document.getElementById('dpen-size'),
+                btnDpenEraser: document.getElementById('btn-dpen-eraser'),
+                btnDpenClear: document.getElementById('btn-dpen-clear'),
+
+                // Media Template
+                mediaTitleInput: document.getElementById('media-title-input'),
+                mediaList: document.getElementById('media-list'),
+                btnMediaAddText: document.getElementById('btn-media-add-text'),
+                btnMediaAddPhoto: document.getElementById('btn-media-add-photo'),
+                inputMediaPhoto: document.getElementById('input-media-photo'),
+
+                // Branch Map Template
+                viewMap: document.getElementById('view-map'),
+                mapSvg: document.getElementById('map-svg'),
+                mapCardsLayer: document.getElementById('map-cards-layer'),
+                btnMapAdd: document.getElementById('btn-map-add'),
+                btnMapLink: document.getElementById('btn-map-link')
+            };
+
+            const inkCtx = el.inkCanvas.getContext('2d');
+            const sketchCtx = el.sketchCanvas.getContext('2d');
+
+            function uid() { return 'n_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7); }
+
+            function saveAll() {
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                        viewport: state.viewport, notes: state.notes, boardStrokes: state.boardStrokes
+                    }));
+                } catch (e) { console.warn('Storage save error:', e); }
+            }
+
+            function loadAll() {
+                try {
+                    const raw = localStorage.getItem(STORAGE_KEY);
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        if (parsed && Array.isArray(parsed.notes)) {
+                            state.viewport = parsed.viewport || { x: 0, y: 0, scale: 1 };
+                            state.notes = parsed.notes;
+                            state.boardStrokes = parsed.boardStrokes || [];
+                            return;
+                        }
+                    }
+                } catch (e) { console.warn('Storage load error:', e); }
+
+                // Initial empty state with 1 welcome note if nothing is saved
+                const cx = Math.round(window.innerWidth / 2);
+                const cy = Math.round(window.innerHeight / 2);
+                state.notes = [{
+                    id: uid(), x: cx - 88, y: cy - 88, rot: -2, color: 'yellow',
+                    title: 'Welcome!', body: '• Long press empty space to add notes\n• Single tap to open\n• Double tap to delete\n• Switch to Draw mode below to sketch on the board',
+                    template: 'typing'
+                }];
+                saveAll();
+            }
+
+            function handleResize() {
+                el.inkCanvas.width = window.innerWidth;
+                el.inkCanvas.height = window.innerHeight;
+                renderBoardInk();
+                if (state.activeNoteId) {
+                    el.sketchCanvas.width = el.sketchCanvas.clientWidth || window.innerWidth;
+                    el.sketchCanvas.height = el.sketchCanvas.clientHeight || (window.innerHeight - 64);
+                    renderNoteSketch();
+                }
+            }
+
+            function applyViewport() {
+                const { x, y, scale } = state.viewport;
+                el.world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+                renderBoardInk();
+            }
+
+            function renderBoardInk() {
+                inkCtx.clearRect(0, 0, el.inkCanvas.width, el.inkCanvas.height);
+                const { x: vx, y: vy, scale } = state.viewport;
+                for (let i = 0; i < state.boardStrokes.length; i++) {
+                    const stroke = state.boardStrokes[i];
+                    if (!stroke.points || stroke.points.length < 1) continue;
+                    inkCtx.save();
+                    inkCtx.lineCap = 'round'; inkCtx.lineJoin = 'round';
+                    inkCtx.globalCompositeOperation = stroke.erasing ? 'destination-out' : 'source-over';
+                    inkCtx.strokeStyle = stroke.color || '#18181b';
+                    inkCtx.lineWidth = (stroke.erasing ? 26 : 3.5) * scale;
+                    
+                    inkCtx.beginPath();
+                    const p0 = stroke.points[0];
+                    inkCtx.moveTo(p0.x * scale + vx, p0.y * scale + vy);
+                    for (let j = 1; j < stroke.points.length; j++) {
+                        inkCtx.lineTo(stroke.points[j].x * scale + vx, stroke.points[j].y * scale + vy);
+                    }
+                    if (stroke.points.length === 1) inkCtx.lineTo(p0.x * scale + vx + 0.1, p0.y * scale + vy + 0.1);
+                    inkCtx.stroke();
+                    inkCtx.restore();
+                }
+            }
+
+            function getNotePreviewText(note) {
+                if (note.template === 'drawing') return '[Freehand Sketch]';
+                if (note.template === 'media') {
+                    const txt = (note.mediaBlocks || []).find(b => b.type === 'text' && b.text);
+                    const imgCount = (note.mediaBlocks || []).filter(b => b.type === 'img').length;
+                    return (txt ? txt.text : '') + (imgCount ? `\n[${imgCount} image${imgCount > 1 ? 's' : ''}]` : '');
+                }
+                if (note.template === 'map') {
+                    const count = (note.mapNodes || []).length;
+                    return count ? `${count} connected group card${count > 1 ? 's' : ''}` : '[Empty Branch Map]';
+                }
+                return note.body || 'Tap to open & write...';
+            }
+
+            function renderNotes(animateNoteId) {
+                el.world.innerHTML = '';
+                state.notes.forEach(note => {
+                    const card = document.createElement('div');
+                    card.className = `sticky-note ${COLOR_CLASSES[note.color] || 'note-yellow'}`;
+                    if (note.id === animateNoteId) card.classList.add('note-entering');
+                    card.dataset.id = note.id;
+                    card.style.left = `${note.x}px`;
+                    card.style.top = `${note.y}px`;
+                    
+                    const rot = note.rot || 0;
+                    card.style.setProperty('--rest-rot', `${rot}deg`);
+                    if (note.id !== animateNoteId) card.style.transform = `rotate(${rot}deg)`;
+
+                    if (note.id === animateNoteId) {
+                        const screenX = note.x * state.viewport.scale + state.viewport.x + 88;
+                        const screenY = note.y * state.viewport.scale + state.viewport.y + 88;
+                        const dLeft = screenX, dRight = window.innerWidth - screenX;
+                        const dTop = screenY, dBottom = window.innerHeight - screenY;
+                        const minEdge = Math.min(dLeft, dRight, dTop, dBottom);
+                        let fromX = 0, fromY = 0;
+                        if (minEdge === dLeft) fromX = -320;
+                        else if (minEdge === dRight) fromX = 320;
+                        else if (minEdge === dTop) fromY = -320;
+                        else fromY = 320;
+                        card.style.setProperty('--from-x', `${fromX}px`);
+                        card.style.setProperty('--from-y', `${fromY}px`);
+                    }
+
+                    const titleEl = document.createElement('div');
+                    titleEl.className = 'font-bold text-lg leading-tight line-clamp-2 pointer-events-none';
+                    titleEl.textContent = note.title.trim() || 'Untitled Note';
+
+                    const snippetEl = document.createElement('div');
+                    snippetEl.className = 'text-sm opacity-80 line-clamp-4 whitespace-pre-line mt-1 flex-1 pointer-events-none';
+                    snippetEl.textContent = getNotePreviewText(note);
+
+                    card.appendChild(titleEl);
+                    card.appendChild(snippetEl);
+                    el.world.appendChild(card);
+                });
+            }
+
+            function createNoteAtScreen(screenX, screenY, autoOpen) {
+                const worldX = (screenX - state.viewport.x) / state.viewport.scale - 88;
+                const worldY = (screenY - state.viewport.y) / state.viewport.scale - 88;
+                const randomRot = Number(((Math.random() - 0.5) * 5).toFixed(1));
+
+                const newNote = {
+                    id: uid(), x: Math.round(worldX), y: Math.round(worldY), rot: randomRot,
+                    color: 'yellow', title: '', body: '', template: 'typing'
+                };
+                state.notes.push(newNote);
+                saveAll();
+                renderNotes(newNote.id);
+                if (autoOpen) setTimeout(() => openNoteDetail(newNote.id), 320);
+            }
+
+            function crumpleAndDeleteNote(noteId, cardEl) {
+                const index = state.notes.findIndex(n => n.id === noteId);
+                if (index === -1) return;
+                state.notes.splice(index, 1);
+                saveAll();
+
+                if (cardEl) {
+                    cardEl.classList.add('note-crumpling');
+                    setTimeout(() => renderNotes(), 640);
+                } else {
+                    renderNotes();
+                }
+            }
+
+            // ==========================================
+            // GESTURES & INTERACTIONS
+            // ==========================================
+            function initGestures() {
+                const activePointers = new Map();
+                let dragNoteId = null;
+                let dragCardEl = null;
+                let noteStartPos = { x: 0, y: 0 };
+                let pointerDownScreen = { x: 0, y: 0 };
+                let movedBeyondThreshold = false;
+                let longPressTimer = null;
+                let isPanning = false;
+                let panStartScreen = { x: 0, y: 0 };
+                let viewportStart = { x: 0, y: 0 };
+                let pinchStartDist = 0, pinchStartScale = 1, pinchStartMid = { x: 0, y: 0 }, pinchStartViewport = { x: 0, y: 0 };
+                let currentBoardStroke = null;
+                let lastTapNoteId = null;
+                let lastTapTime = 0;
+                let spacePressed = false;
+
+                window.addEventListener('keydown', e => {
+                    if (e.code === 'Space' && !state.activeNoteId && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+                        spacePressed = true; document.body.classList.add('pan-cursor');
+                    }
+                });
+                window.addEventListener('keyup', e => {
+                    if (e.code === 'Space') { spacePressed = false; document.body.classList.remove('pan-cursor'); }
+                });
+
+                el.viewport.addEventListener('contextmenu', e => e.preventDefault());
+
+                el.viewport.addEventListener('pointerdown', e => {
+                    el.viewport.setPointerCapture(e.pointerId);
+                    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                    clearTimeout(longPressTimer);
+
+                    if (activePointers.size === 2) {
+                        dragNoteId = null;
+                        if (dragCardEl) dragCardEl.classList.remove('dragging');
+                        dragCardEl = null;
+                        currentBoardStroke = null;
+                        isPanning = false;
+
+                        const pts = Array.from(activePointers.values());
+                        pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+                        pinchStartScale = state.viewport.scale;
+                        pinchStartMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+                        pinchStartViewport = { ...state.viewport };
+                        return;
+                    }
+
+                    if (activePointers.size > 2) return;
+
+                    pointerDownScreen = { x: e.clientX, y: e.clientY };
+                    movedBeyondThreshold = false;
+
+                    if (e.button === 2 || spacePressed) {
+                        isPanning = true; panStartScreen = { x: e.clientX, y: e.clientY }; viewportStart = { ...state.viewport };
+                        document.body.classList.add('pan-cursor'); return;
+                    }
+
+                    if (state.mode === 'draw') {
+                        const wx = (e.clientX - state.viewport.x) / state.viewport.scale;
+                        const wy = (e.clientY - state.viewport.y) / state.viewport.scale;
+                        currentBoardStroke = { color: state.penColor, erasing: state.penErasing, points: [{ x: wx, y: wy }] };
+                        state.boardStrokes.push(currentBoardStroke);
+                        renderBoardInk();
+                        return;
+                    }
+
+                    const hitCard = e.target.closest('.sticky-note');
+                    if (hitCard) {
+                        const id = hitCard.dataset.id;
+                        const noteObj = state.notes.find(n => n.id === id);
+                        if (noteObj) {
+                            dragNoteId = id; dragCardEl = hitCard; noteStartPos = { x: noteObj.x, y: noteObj.y };
+                        }
+                    } else {
+                        isPanning = true; panStartScreen = { x: e.clientX, y: e.clientY }; viewportStart = { ...state.viewport };
+                        const pressX = e.clientX, pressY = e.clientY;
+                        longPressTimer = setTimeout(() => {
+                            if (!movedBeyondThreshold && activePointers.size === 1) {
+                                isPanning = false; createNoteAtScreen(pressX, pressY, false);
+                            }
+                        }, 500);
+                    }
+                });
+
+                el.viewport.addEventListener('pointermove', e => {
+                    if (!activePointers.has(e.pointerId)) return;
+                    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+                    if (activePointers.size === 2) {
+                        const pts = Array.from(activePointers.values());
+                        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+                        const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+                        const rawScale = pinchStartScale * (dist / pinchStartDist);
+                        const nextScale = Math.min(3.5, Math.max(0.25, rawScale));
+                        const ratio = nextScale / pinchStartScale;
+                        const nextX = mid.x - (pinchStartMid.x - pinchStartViewport.x) * ratio;
+                        const nextY = mid.y - (pinchStartMid.y - pinchStartViewport.y) * ratio;
+                        state.viewport = { x: nextX, y: nextY, scale: nextScale };
+                        applyViewport();
+                        return;
+                    }
+
+                    const dx = e.clientX - pointerDownScreen.x;
+                    const dy = e.clientY - pointerDownScreen.y;
+                    if (Math.hypot(dx, dy) > 7) {
+                        movedBeyondThreshold = true; clearTimeout(longPressTimer);
+                    }
+
+                    if (currentBoardStroke) {
+                        const wx = (e.clientX - state.viewport.x) / state.viewport.scale;
+                        const wy = (e.clientY - state.viewport.y) / state.viewport.scale;
+                        currentBoardStroke.points.push({ x: wx, y: wy });
+                        renderBoardInk();
+                        return;
+                    }
+
+                    if (dragNoteId && movedBeyondThreshold) {
+                        const noteObj = state.notes.find(n => n.id === dragNoteId);
+                        if (noteObj && dragCardEl) {
+                            dragCardEl.classList.add('dragging');
+                            noteObj.x = noteStartPos.x + dx / state.viewport.scale;
+                            noteObj.y = noteStartPos.y + dy / state.viewport.scale;
+                            dragCardEl.style.left = `${noteObj.x}px`;
+                            dragCardEl.style.top = `${noteObj.y}px`;
+                        }
+                        return;
+                    }
+
+                    if (isPanning && movedBeyondThreshold) {
+                        state.viewport.x = viewportStart.x + (e.clientX - panStartScreen.x);
+                        state.viewport.y = viewportStart.y + (e.clientY - panStartScreen.y);
+                        applyViewport();
+                    }
+                });
+
+                function endPointer(e) {
+                    activePointers.delete(e.pointerId);
+                    clearTimeout(longPressTimer);
+
+                    if (currentBoardStroke) { currentBoardStroke = null; saveAll(); }
+
+                    if (dragNoteId) {
+                        const finishedId = dragNoteId; const finishedEl = dragCardEl;
+                        if (finishedEl) finishedEl.classList.remove('dragging');
+                        
+                        if (movedBeyondThreshold) {
+                            saveAll();
+                        } else {
+                            // Tap logic: Single tap (open), Double tap (crumple)
+                            const now = Date.now();
+                            if (lastTapNoteId === finishedId && (now - lastTapTime) < 300) {
+                                lastTapNoteId = null; lastTapTime = 0;
+                                crumpleAndDeleteNote(finishedId, finishedEl);
+                            } else {
+                                lastTapNoteId = finishedId; lastTapTime = now;
+                                setTimeout(() => {
+                                    if (lastTapNoteId === finishedId && (Date.now() - lastTapTime) >= 280) {
+                                        lastTapNoteId = null; openNoteDetail(finishedId);
+                                    }
+                                }, 300);
+                            }
+                        }
+                        dragNoteId = null; dragCardEl = null;
+                    }
+
+                    if (isPanning) {
+                        isPanning = false; if (!spacePressed) document.body.classList.remove('pan-cursor'); saveAll();
+                    }
+                }
+
+                el.viewport.addEventListener('pointerup', endPointer);
+                el.viewport.addEventListener('pointercancel', endPointer);
+
+                el.viewport.addEventListener('wheel', e => {
+                    e.preventDefault();
+                    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+                    const nextScale = Math.min(3.5, Math.max(0.25, state.viewport.scale * factor));
+                    const ratio = nextScale / state.viewport.scale;
+                    state.viewport.x = e.clientX - (e.clientX - state.viewport.x) * ratio;
+                    state.viewport.y = e.clientY - (e.clientY - state.viewport.y) * ratio;
+                    state.viewport.scale = nextScale;
+                    applyViewport(); saveAll();
+                }, { passive: false });
+            }
+
+            // ==========================================
+            // TOOLBAR & IN-DEPTH MODAL
+            // ==========================================
+            function initToolbar() {
+                el.btnModeMove.addEventListener('click', () => {
+                    state.mode = 'move';
+                    el.btnModeMove.className = 'flex items-center gap-2 px-6 py-3 rounded-full text-sm font-semibold bg-zinc-900 text-white shadow transition';
+                    el.btnModeDraw.className = 'flex items-center gap-2 px-6 py-3 rounded-full text-sm font-semibold text-zinc-600 hover:text-zinc-900 transition';
+                    el.boardDrawTools.classList.add('hidden');
+                    document.body.classList.remove('draw-cursor');
+                });
+                el.btnModeDraw.addEventListener('click', () => {
+                    state.mode = 'draw';
+                    el.btnModeDraw.className = 'flex items-center gap-2 px-6 py-3 rounded-full text-sm font-semibold bg-zinc-900 text-white shadow transition';
+                    el.btnModeMove.className = 'flex items-center gap-2 px-6 py-3 rounded-full text-sm font-semibold text-zinc-600 hover:text-zinc-900 transition';
+                    el.boardDrawTools.classList.remove('hidden');
+                    document.body.classList.add('draw-cursor');
+                });
+
+                el.btnBoardPen.addEventListener('click', () => {
+                    state.penErasing = false;
+                    el.btnBoardPen.className = 'px-4 py-2 rounded-full text-xs font-semibold bg-zinc-900 text-white shadow transition';
+                    el.btnBoardEraser.className = 'px-4 py-2 rounded-full text-xs font-semibold text-zinc-600 hover:text-zinc-900 transition';
+                });
+
+                el.btnBoardEraser.addEventListener('click', () => {
+                    state.penErasing = true;
+                    el.btnBoardEraser.className = 'px-4 py-2 rounded-full text-xs font-semibold bg-zinc-900 text-white shadow transition';
+                    el.btnBoardPen.className = 'px-4 py-2 rounded-full text-xs font-semibold text-zinc-600 hover:text-zinc-900 transition';
+                });
+            }
+
+            function getActiveNote() { return state.notes.find(n => n.id === state.activeNoteId) || null; }
+
+            function openNoteDetail(noteId) {
+                const note = state.notes.find(n => n.id === noteId);
+                if (!note) return;
+                state.activeNoteId = noteId;
+                applyModalColor(note.color || 'yellow');
+                switchTemplate(note.template || 'typing');
+                el.modal.classList.add('open');
+            }
+
+            function closeNoteDetail() {
+                const note = getActiveNote();
+                if (note) {
+                    if (note.template === 'typing') {
+                        note.title = el.noteTitleInput.value; note.body = el.noteBodyInput.value;
+                    } else if (note.template === 'media') {
+                        note.title = el.mediaTitleInput.value;
+                    }
+                    saveAll();
+                }
+                el.modal.classList.remove('open');
+                state.activeNoteId = null;
+                renderNotes();
+            }
+
+            function applyModalColor(color) {
+                el.modal.classList.remove('note-yellow', 'note-pink', 'note-blue', 'note-green');
+                el.modal.classList.add(COLOR_CLASSES[color] || 'note-yellow');
+                document.querySelectorAll('.notecolor-swatch').forEach(btn => {
+                    const isMatch = btn.dataset.notecolor === color;
+                    btn.classList.toggle('ring-2', isMatch); btn.classList.toggle('ring-offset-1', isMatch); btn.classList.toggle('ring-zinc-900', isMatch);
+                });
+            }
+
+            function switchTemplate(tpl) {
+                const note = getActiveNote();
+                if (!note) return;
+                note.template = tpl;
+                saveAll();
+
+                // Manage Tab Styles
+                document.querySelectorAll('.tpl-tab').forEach(tab => {
+                    const active = tab.dataset.template === tpl;
+                    tab.classList.toggle('bg-white', active); tab.classList.toggle('shadow-sm', active);
+                    tab.classList.toggle('text-zinc-900', active); tab.classList.toggle('text-zinc-700', !active);
+                });
+
+                // Manage Template Visibility (Strict toggle)
+                document.querySelectorAll('.tpl-panel').forEach(p => p.classList.add('hidden'));
+                
+                if (tpl === 'typing') {
+                    document.getElementById('view-typing').classList.remove('hidden');
+                    el.noteTitleInput.value = note.title || '';
+                    el.noteBodyInput.value = note.body || '';
+                } else if (tpl === 'drawing') {
+                    document.getElementById('view-drawing').classList.remove('hidden');
+                    requestAnimationFrame(() => {
+                        el.sketchCanvas.width = el.sketchCanvas.clientWidth || window.innerWidth;
+                        el.sketchCanvas.height = el.sketchCanvas.clientHeight || (window.innerHeight - 64);
+                        renderNoteSketch();
+                    });
+                } else if (tpl === 'media') {
+                    document.getElementById('view-media').classList.remove('hidden');
+                    el.mediaTitleInput.value = note.title || '';
+                    renderMediaTemplate();
+                } else if (tpl === 'map') {
+                    document.getElementById('view-map').classList.remove('hidden');
+                    renderBranchMap();
+                }
+            }
+
+            let activeSketchColor = '#18181b', activeSketchErasing = false, mapLinkMode = false, mapSelectedNodeId = null;
+
+            function initDetailTemplates() {
+                el.btnBackBoard.addEventListener('click', closeNoteDetail);
+                document.querySelectorAll('.tpl-tab').forEach(tab => {
+                    tab.addEventListener('click', () => switchTemplate(tab.dataset.template));
+                });
+                document.querySelectorAll('.notecolor-swatch').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const note = getActiveNote();
+                        if (note) { note.color = btn.dataset.notecolor; applyModalColor(note.color); saveAll(); }
+                    });
+                });
+
+                // Typing
+                el.noteTitleInput.addEventListener('input', () => { const note = getActiveNote(); if (note) { note.title = el.noteTitleInput.value; saveAll(); } });
+                el.noteBodyInput.addEventListener('input', () => { const note = getActiveNote(); if (note) { note.body = el.noteBodyInput.value; saveAll(); } });
+
+                // Drawing
+                document.querySelectorAll('.dpen-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        activeSketchColor = btn.dataset.dpen; activeSketchErasing = false;
+                        document.querySelectorAll('.dpen-btn').forEach(b => b.classList.remove('ring-2', 'ring-offset-1', 'ring-zinc-900'));
+                        btn.classList.add('ring-2', 'ring-offset-1', 'ring-zinc-900');
+                        el.btnDpenEraser.classList.remove('bg-zinc-900', 'text-white');
+                    });
+                });
+                el.btnDpenEraser.addEventListener('click', () => {
+                    activeSketchErasing = !activeSketchErasing;
+                    el.btnDpenEraser.classList.toggle('bg-zinc-900', activeSketchErasing); el.btnDpenEraser.classList.toggle('text-white', activeSketchErasing);
+                });
+                el.btnDpenClear.addEventListener('click', () => {
+                    const note = getActiveNote(); if (note) { note.sketchStrokes = []; renderNoteSketch(); saveAll(); }
+                });
+
+                let drawingNoteStroke = null;
+                el.sketchCanvas.addEventListener('pointerdown', e => {
+                    const note = getActiveNote(); if (!note) return;
+                    if (!Array.isArray(note.sketchStrokes)) note.sketchStrokes = [];
+                    el.sketchCanvas.setPointerCapture(e.pointerId);
+                    const rect = el.sketchCanvas.getBoundingClientRect();
+                    drawingNoteStroke = {
+                        color: activeSketchColor, erasing: activeSketchErasing, size: Number(el.dpenSize.value) || 3,
+                        points: [{ x: e.clientX - rect.left, y: e.clientY - rect.top }]
+                    };
+                    note.sketchStrokes.push(drawingNoteStroke);
+                    renderNoteSketch();
+                });
+                el.sketchCanvas.addEventListener('pointermove', e => {
+                    if (!drawingNoteStroke) return;
+                    const rect = el.sketchCanvas.getBoundingClientRect();
+                    drawingNoteStroke.points.push({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                    renderNoteSketch();
+                });
+                function endNoteSketch() { if (drawingNoteStroke) { drawingNoteStroke = null; saveAll(); } }
+                el.sketchCanvas.addEventListener('pointerup', endNoteSketch);
+                el.sketchCanvas.addEventListener('pointercancel', endNoteSketch);
+
+                // Media
+                el.mediaTitleInput.addEventListener('input', () => { const note = getActiveNote(); if (note) { note.title = el.mediaTitleInput.value; saveAll(); } });
+                el.btnMediaAddText.addEventListener('click', () => {
+                    const note = getActiveNote(); if (!note) return;
+                    if (!Array.isArray(note.mediaBlocks)) note.mediaBlocks = [];
+                    note.mediaBlocks.push({ type: 'text', text: '' }); saveAll(); renderMediaTemplate();
+                });
+                el.btnMediaAddPhoto.addEventListener('click', () => el.inputMediaPhoto.click());
+                el.inputMediaPhoto.addEventListener('change', e => {
+                    const file = e.target.files && e.target.files[0];
+                    const note = getActiveNote(); if (!file || !note) return;
+                    const reader = new FileReader();
+                    reader.onload = ev => {
+                        const img = new Image();
+                        img.onload = () => {
+                            const maxDim = 900; let w = img.width, h = img.height;
+                            if (w > maxDim || h > maxDim) { if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; } else { w = Math.round(w * maxDim / h); h = maxDim; } }
+                            const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
+                            if (!Array.isArray(note.mediaBlocks)) note.mediaBlocks = [];
+                            note.mediaBlocks.push({ type: 'img', src: c.toDataURL('image/jpeg', 0.72), caption: '' });
+                            saveAll(); renderMediaTemplate();
+                        };
+                        img.src = ev.target.result;
+                    };
+                    reader.readAsDataURL(file);
+                    el.inputMediaPhoto.value = '';
+                });
+
+                // Branch Map
+                el.btnMapAdd.addEventListener('click', () => addMapGroupCard(140 + Math.random() * 140, 150 + Math.random() * 140));
+                el.btnMapLink.addEventListener('click', () => {
+                    mapLinkMode = !mapLinkMode; mapSelectedNodeId = null;
+                    el.btnMapLink.textContent = `Link Cards: ${mapLinkMode ? 'Tap 2 Cards' : 'Off'}`;
+                    el.btnMapLink.classList.toggle('bg-blue-600', mapLinkMode); el.btnMapLink.classList.toggle('text-white', mapLinkMode);
+                    renderBranchMap();
+                });
+                el.viewMap.addEventListener('pointerdown', e => {
+                    if (e.target === el.viewMap || e.target === el.mapCardsLayer) {
+                        const rect = el.viewMap.getBoundingClientRect();
+                        addMapGroupCard(e.clientX - rect.left - 95, e.clientY - rect.top - 40);
+                    }
+                });
+            }
+
+            function renderNoteSketch() {
+                const note = getActiveNote(); sketchCtx.clearRect(0, 0, el.sketchCanvas.width, el.sketchCanvas.height);
+                if (!note || !Array.isArray(note.sketchStrokes)) return;
+                note.sketchStrokes.forEach(s => {
+                    if (!s.points || s.points.length < 1) return;
+                    sketchCtx.save(); sketchCtx.lineCap = 'round'; sketchCtx.lineJoin = 'round';
+                    sketchCtx.globalCompositeOperation = s.erasing ? 'destination-out' : 'source-over';
+                    sketchCtx.strokeStyle = s.color || '#18181b'; sketchCtx.lineWidth = s.erasing ? 24 : (s.size || 3);
+                    sketchCtx.beginPath(); sketchCtx.moveTo(s.points[0].x, s.points[0].y);
+                    for (let i = 1; i < s.points.length; i++) sketchCtx.lineTo(s.points[i].x, s.points[i].y);
+                    if (s.points.length === 1) sketchCtx.lineTo(s.points[0].x + 0.1, s.points[0].y + 0.1);
+                    sketchCtx.stroke(); sketchCtx.restore();
+                });
+            }
+
+            function renderMediaTemplate() {
+                const note = getActiveNote(); el.mediaList.innerHTML = '';
+                if (!note) return;
+                if (!Array.isArray(note.mediaBlocks) || note.mediaBlocks.length === 0) note.mediaBlocks = [{ type: 'text', text: note.body || '' }];
+                note.mediaBlocks.forEach((block, idx) => {
+                    const wrapper = document.createElement('div'); wrapper.className = 'relative bg-white/80 backdrop-blur rounded-2xl p-4 shadow-sm border border-black/10';
+                    const removeBtn = document.createElement('button');
+                    removeBtn.type = 'button'; removeBtn.className = 'absolute top-3 right-3 w-8 h-8 flex items-center justify-center rounded-full bg-black/10 hover:bg-red-500 hover:text-white text-sm font-bold transition';
+                    removeBtn.textContent = '✕';
+                    removeBtn.addEventListener('click', () => { note.mediaBlocks.splice(idx, 1); saveAll(); renderMediaTemplate(); });
+                    wrapper.appendChild(removeBtn);
+
+                    if (block.type === 'text') {
+                        const ta = document.createElement('textarea');
+                        ta.className = 'w-full min-h-[120px] bg-transparent outline-none resize-y text-lg sm:text-xl pr-10 font-["Kalam"]';
+                        ta.placeholder = 'Write notes here...'; ta.value = block.text || '';
+                        ta.addEventListener('input', () => { block.text = ta.value; saveAll(); });
+                        wrapper.appendChild(ta);
+                    } else if (block.type === 'img') {
+                        const img = document.createElement('img'); img.src = block.src; img.className = 'w-full max-h-[420px] object-contain rounded-xl bg-black/5 mb-3 mt-4';
+                        const cap = document.createElement('input'); cap.type = 'text'; cap.placeholder = 'Add a caption...'; cap.value = block.caption || '';
+                        cap.className = 'w-full bg-transparent text-center text-base italic outline-none opacity-80 font-["Kalam"]';
+                        cap.addEventListener('input', () => { block.caption = cap.value; saveAll(); });
+                        wrapper.appendChild(img); wrapper.appendChild(cap);
+                    }
+                    el.mediaList.appendChild(wrapper);
+                });
+            }
+
+            function addMapGroupCard(x, y) {
+                const note = getActiveNote(); if (!note) return;
+                if (!Array.isArray(note.mapNodes)) note.mapNodes = [];
+                note.mapNodes.push({ id: uid(), x: Math.max(12, Math.round(x)), y: Math.max(56, Math.round(y)), title: 'New Group', bullets: '' });
+                saveAll(); renderBranchMap();
+            }
+
+            function renderBranchMap() {
+                const note = getActiveNote(); el.mapCardsLayer.innerHTML = ''; el.mapSvg.innerHTML = '';
+                if (!note) return;
+                if (!Array.isArray(note.mapNodes)) note.mapNodes = []; if (!Array.isArray(note.mapEdges)) note.mapEdges = [];
+
+                note.mapEdges.forEach(edge => {
+                    const a = note.mapNodes.find(n => n.id === edge.from), b = note.mapNodes.find(n => n.id === edge.to);
+                    if (!a || !b) return;
+                    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    line.setAttribute('x1', a.x + 95); line.setAttribute('y1', a.y + 45); line.setAttribute('x2', b.x + 95); line.setAttribute('y2', b.y + 45);
+                    line.setAttribute('stroke', '#475569'); line.setAttribute('stroke-width', '2.5'); line.setAttribute('stroke-dasharray', '5,4');
+                    el.mapSvg.appendChild(line);
+                });
+
+                note.mapNodes.forEach(node => {
+                    const card = document.createElement('div');
+                    card.className = 'map-card' + (mapSelectedNodeId === node.id ? ' selected' : '');
+                    card.style.left = `${node.x}px`; card.style.top = `${node.y}px`;
+
+                    const header = document.createElement('div'); header.className = 'flex items-center justify-between gap-1 mb-1';
+                    const titleInp = document.createElement('input'); titleInp.type = 'text'; titleInp.value = node.title || ''; titleInp.placeholder = 'Group Name';
+                    titleInp.className = 'w-full font-bold text-sm bg-transparent outline-none text-zinc-900';
+                    titleInp.addEventListener('pointerdown', e => e.stopPropagation());
+                    titleInp.addEventListener('input', () => { node.title = titleInp.value; saveAll(); });
+                    
+                    const delBtn = document.createElement('button'); delBtn.type = 'button'; delBtn.textContent = '✕'; delBtn.className = 'text-xs text-zinc-400 hover:text-red-500 px-1';
+                    delBtn.addEventListener('pointerdown', e => e.stopPropagation());
+                    delBtn.addEventListener('click', () => {
+                        note.mapNodes = note.mapNodes.filter(n => n.id !== node.id);
+                        note.mapEdges = note.mapEdges.filter(ed => ed.from !== node.id && ed.to !== node.id);
+                        saveAll(); renderBranchMap();
+                    });
+
+                    header.appendChild(titleInp); header.appendChild(delBtn);
+
+                    const bulletsTa = document.createElement('textarea'); bulletsTa.value = node.bullets || ''; bulletsTa.placeholder = '• Notes...'; bulletsTa.rows = 2;
+                    bulletsTa.className = 'w-full text-xs text-zinc-600 bg-transparent outline-none resize-none leading-relaxed';
+                    bulletsTa.addEventListener('pointerdown', e => e.stopPropagation());
+                    bulletsTa.addEventListener('input', () => { node.bullets = bulletsTa.value; saveAll(); });
+
+                    card.appendChild(header); card.appendChild(bulletsTa);
+
+                    card.addEventListener('pointerdown', e => {
+                        e.stopPropagation();
+                        if (mapLinkMode) {
+                            if (!mapSelectedNodeId) mapSelectedNodeId = node.id;
+                            else if (mapSelectedNodeId !== node.id) {
+                                const exists = note.mapEdges.some(ed => (ed.from === mapSelectedNodeId && ed.to === node.id) || (ed.from === node.id && ed.to === mapSelectedNodeId));
+                                if (!exists) note.mapEdges.push({ from: mapSelectedNodeId, to: node.id });
+                                mapSelectedNodeId = null; saveAll();
+                            } else mapSelectedNodeId = null;
+                            renderBranchMap(); return;
+                        }
+
+                        card.setPointerCapture(e.pointerId);
+                        const startX = e.clientX, startY = e.clientY, origX = node.x, origY = node.y;
+                        function onMove(ev) {
+                            node.x = origX + (ev.clientX - startX); node.y = origY + (ev.clientY - startY);
+                            card.style.left = `${node.x}px`; card.style.top = `${node.y}px`;
+                            el.mapSvg.innerHTML = '';
+                            (note.mapEdges || []).forEach(edge => {
+                                const a = note.mapNodes.find(n => n.id === edge.from), b = note.mapNodes.find(n => n.id === edge.to);
+                                if (!a || !b) return;
+                                const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                                line.setAttribute('x1', a.x + 95); line.setAttribute('y1', a.y + 45); line.setAttribute('x2', b.x + 95); line.setAttribute('y2', b.y + 45);
+                                line.setAttribute('stroke', '#475569'); line.setAttribute('stroke-width', '2.5'); line.setAttribute('stroke-dasharray', '5,4');
+                                el.mapSvg.appendChild(line);
+                            });
+                        }
+                        function onUp() { card.removeEventListener('pointermove', onMove); card.removeEventListener('pointerup', onUp); saveAll(); }
+                        card.addEventListener('pointermove', onMove); card.addEventListener('pointerup', onUp);
+                    });
+                    el.mapCardsLayer.appendChild(card);
+                });
+            }
+
+            function bootstrap() {
+                loadAll(); handleResize(); applyViewport(); renderNotes();
+                initToolbar(); initGestures(); initDetailTemplates();
+                window.addEventListener('resize', handleResize);
+            }
+
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootstrap);
+            else bootstrap();
+        })();
+    </script>
+</body>
+</html>
